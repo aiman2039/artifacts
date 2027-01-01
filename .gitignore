@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.wrangler/
+.output/
+*.log
+.DS_Store
+.connor-cache/
+.connor-state/
+.cloudflare/
+.pnpm-store/
+
+# .dev.vars holds the localhost-only development secret on purpose, so it stays.
+.dev.vars.local
+.dev.vars.*.local
+.env
+.env.local
+.env.*.local
