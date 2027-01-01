@@ -1,10 +1,11 @@
 import { handleApi } from "./api";
+import { AccountRoom } from "./accounts";
 import { llmsFullTxt, llmsTxt, skillMarkdown } from "./docs";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
 import { RateLimiter, CanvasRoom } from "./room";
 
-export { CanvasRoom, RateLimiter };
+export { AccountRoom, CanvasRoom, RateLimiter };
 
 function text(body: string, type: string): Response {
   return new Response(body, {

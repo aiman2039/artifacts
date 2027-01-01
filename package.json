@@ -1,8 +1,12 @@
 {
-  "name": "canvas",
+  "name": "artifacts",
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "description": "A private, shareable canvas your agents draw on, and you watch live.",
+  "bin": {
+    "artifacts": "./cli/artifacts.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

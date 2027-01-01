@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
+import { isAccessToken } from "../shared/accounts";
 import { LIMITS } from "../shared/api";
 import type { CanvasEvent, UndoResponse } from "../shared/api";
 import { blockIdSchema, blockSchema, formFieldSchema } from "../shared/blocks";
@@ -87,8 +88,16 @@ export async function handleMcp(request: Request, env: Env, url: URL): Promise<R
   const token = bearer(request);
   const keyParam = url.searchParams.get("key");
   const agentParam = url.searchParams.get("agent") ?? (token?.startsWith("cp.") ? token : null);
-  const key = keyParam ?? (token && !token.startsWith("cp.") && !token.startsWith("s1.") ? token : null);
-  const cred: CanvasCred | null = agentParam ? { agent: agentParam } : key ? { key } : null;
+  const userParam = url.searchParams.get("user") ?? (token && isAccessToken(token) ? token : null);
+  const key =
+    keyParam ?? (token && !token.startsWith("cp.") && !token.startsWith("s1.") && !isAccessToken(token) ? token : null);
+  const cred: CanvasCred | null = agentParam
+    ? { agent: agentParam }
+    : userParam
+      ? { user: userParam }
+      : key
+        ? { key }
+        : null;
 
   if (canvasId && (!canvasId.startsWith("c_") || !cred)) {
     return withCors(
@@ -102,14 +111,17 @@ export async function handleMcp(request: Request, env: Env, url: URL): Promise<R
     );
   }
 
-  const server = canvasId && cred ? canvasServer(env, canvasId, cred, url.origin, signingSecret(env, url)) : bootstrapServer(env, url.origin);
+  const server =
+    canvasId && cred
+      ? canvasServer(env, canvasId, cred, url.origin, signingSecret(env, url))
+      : bootstrapServer(env, url.origin);
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server.connect(transport);
   const response = await transport.handleRequest(request);
   return withCors(response);
 }
 
-type CanvasCred = { key: string } | { agent: string };
+type CanvasCred = { key?: string; agent?: string; user?: string; secret?: string };
 
 /** No key yet: this server can make a new canvas, or swap a connect code for a canvas-scoped URL. */
 function bootstrapServer(env: Env, origin: string): McpServer {
@@ -195,7 +207,9 @@ function bootstrapServer(env: Env, origin: string): McpServer {
 function canvasServer(env: Env, canvasId: string, cred: CanvasCred, origin: string, secret: string | null): McpServer {
   const server = new McpServer({ name: "canvas", version: "0.1.0" }, { instructions: CANVAS_INSTRUCTIONS });
 
-  const call = <T>(body: { action: string; [k: string]: unknown }) => callRoom<T>(env, canvasId, { ...body, ...cred });
+  // The room verifies signed share and user tokens itself, so the signing secret rides along.
+  const fullCred: CanvasCred = { ...cred, ...(secret ? { secret } : {}) };
+  const call = <T>(body: { action: string; [k: string]: unknown }) => callRoom<T>(env, canvasId, { ...body, ...fullCred });
 
   const getDoc = async (): Promise<{ doc: CanvasDoc } | { error: string; message?: string }> => {
     const res = await call<{ doc: CanvasDoc }>({ action: "get" });

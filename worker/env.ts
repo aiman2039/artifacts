@@ -3,8 +3,12 @@ import type { Block } from "../shared/blocks";
 export interface Env {
   CANVAS: DurableObjectNamespace;
   LIMITER: DurableObjectNamespace;
+  ACCOUNTS: DurableObjectNamespace;
   ASSETS: Fetcher;
   SIGNING_SECRET?: string;
+  /** Resend API key. Without it, email codes are returned in the response on localhost. */
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
 }
 
 /**
