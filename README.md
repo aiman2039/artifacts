@@ -1,4 +1,4 @@
-# Canvas
+# Artifacts
 
 A private, shareable canvas that an agent draws on — and talks to you through.
 An Artifacts-like surface you host yourself on Cloudflare, free to use over a
@@ -8,13 +8,18 @@ REST API and MCP.
   flowchart, sandboxed HTML) over MCP or REST; they appear live in the browser.
 - **Canvas → agent.** Questions, forms, buttons and graph nodes send events
   back. The agent long-polls for them, so it can ask, wait, and continue.
-- **Private by default.** A canvas is unlocked by a key in its link. There are
-  no accounts and no database.
-- **Agents get connect codes.** Instead of handing out the canvas key, the page
-  mints a code that is scoped (draw, or read-and-answer), expires and can be
-  revoked at any time. The key never has to leave your browser.
+- **Private by default.** A canvas is unlocked by a key in its link. Secrets are
+  stored as SHA-256 hashes, never as text.
+- **Connect once, by email.** `npx -y artifacts connect` emails a six-digit
+  code, registers the deployment to that address (the first email owns it), and
+  saves a refresh key in `~/.artifacts/credentials.json`. The CLI exchanges it
+  for short-lived access tokens as needed, so agents can use every canvas on
+  the deployment without a secret in their config.
 - **Shareable.** A signed link lets someone watch and answer — never edit. It
   can be revoked.
+- **Connect codes, when you want a scoped one.** The API still mints per-canvas
+  codes that are scoped (draw, or read-and-answer), expire and can be revoked —
+  the key never has to leave your browser.
 
 Stack: React 19 + TypeScript + Tailwind on the client, React Flow for `graph`
 blocks, and a single Cloudflare Worker with one Durable Object per canvas.
@@ -28,28 +33,37 @@ pnpm dev          # http://localhost:5173
 
 `.dev.vars` holds a development signing secret. It is public on purpose: the
 worker refuses it on any host that is not localhost, so a deployment cannot
-silently use it.
+silently use it. `RESEND_API_KEY` is empty there too: on localhost the connect
+code comes back in the API response instead of an email.
 
 ```bash
 pnpm typecheck    # client + worker
-pnpm test         # unit tests (reducer, tokens, graph layout, every block renders)
+pnpm test         # unit tests (reducer, tokens, accounts, graph layout, every block renders)
 pnpm build        # worker bundle + client assets
+pnpm link --global   # optional: puts `artifacts` on your PATH for the CLI
 ```
 
 ## Deploying to Cloudflare
 
 ```bash
 cf login
-cf secret put SIGNING_SECRET      # required: signs share links
+cf secret put SIGNING_SECRET      # required: signs share links and access tokens
+cf secret put RESEND_API_KEY      # required: emails the one-time connect code
 pnpm deploy
 ```
 
-Sharing returns `not_configured` until `SIGNING_SECRET` is set. Everything else
-(create, draw, events, MCP) works without it.
+The from address for connect emails is `EMAIL_FROM` in `cloudflare.config.ts`
+(defaults to Resend's `onboarding@resend.dev`; change it to a domain you verified
+with Resend).
 
-What gets created: one Worker (`canvas`), one Durable Object class `CanvasRoom`
-(one instance per canvas, SQLite storage), one `RateLimiter` class, and the
-static assets. Both Durable Object classes run on the Workers free plan.
+Sharing returns `not_configured` until `SIGNING_SECRET` is set, connect emails
+return `not_configured` until `RESEND_API_KEY` is set, and everything else
+(create, draw, events, MCP with a canvas key) works without either.
+
+What gets created: one Worker (`canvas`), three Durable Object classes —
+`CanvasRoom` (one per canvas), `RateLimiter` (one per IP) and `AccountRoom` (one
+per email, plus the deployment owner) — and the static assets. All of them run
+on the Workers free plan.
 
 ## Using it
 
@@ -77,23 +91,62 @@ one canvas and carries the key, so treat it like a password.
 
 ### Connecting an agent
 
-Open the canvas and press **Connect an agent**. The page mints a *connect code*
-(`cp.<canvasId>.<secret>`):
+The canvas page's **Connect an agent** panel is instructions only — nothing to
+press that can fail. There are two steps:
+
+```bash
+# 1. once per machine: emails you a six-digit code and saves a key in ~/.artifacts
+npx -y artifacts connect --host https://YOUR_HOST
+
+# 2. give an agent this canvas (Claude Code shown; Desktop / Cursor get a JSON block)
+claude mcp add artifacts -- npx -y artifacts mcp --canvas c_…
+```
+
+What happens on connect:
+
+- `POST /api/auth/connect { email }` creates a six-digit code valid for 10
+  minutes (five wrong guesses and it is gone) and emails it. On localhost, with
+  no `RESEND_API_KEY`, the code comes back as `devCode`.
+- `POST /api/auth/verify { email, code }` registers the email and returns a
+  refresh key (`rt.<userId>.<secret>`). The CLI writes it to
+  `~/.artifacts/credentials.json` with mode 600; the server keeps only its hash.
+- `POST /api/auth/token` with `Authorization: Bearer <key>` exchanges it for a
+  short-lived access token (`at1.<userId>.<expiresAt>.<hmac>`, one hour, signed
+  with `SIGNING_SECRET`, nothing stored).
+- The access token works wherever a canvas key does — `Authorization: Bearer …`
+  on the REST API, `/mcp/<canvasId>`, and the WebSocket (`?user=…`) — on every
+  canvas of this deployment.
+- The first email to connect owns the deployment; a different email is refused.
+  Connecting again with the same email rotates the key, so the old one stops
+  working.
+- `artifacts mcp [--canvas <id>]` runs a small stdio MCP server: it reads the
+  key from your home dir, refreshes the access token when it expires, and
+  forwards to the hosted MCP endpoint. The agent's config never holds a secret.
+- `artifacts whoami` shows the connected account.
+
+**Connect codes** are the lower-level alternative for one canvas. The API mints
+`cp.<canvasId>.<secret>` codes:
 
 - **Scope** — *can draw* (same as the key for reading and writing this canvas) or
   *read & answer* (watch, answer questions, wait for events; writes are refused).
 - **Expiry** — 1, 4 or 24 hours. Expired codes stop working on their own.
-- **Revocable** — the panel lists live codes and can revoke one or all of them.
+- **Revocable** — `GET`/`POST`/`DELETE /api/canvases/:id/agents` lists, mints and
+  revokes them. Canvas key (or the owner's access token) only.
 
-Only the holder of the canvas key can mint, list or revoke codes; a connect code
-cannot make more codes. The room stores a SHA-256 of each code, never the code
-itself, so a code is shown once when it is minted.
-
-A connect code works wherever the key does: as
+The room stores a SHA-256 of each code, never the code itself, so a code is
+shown once when it is minted. A connect code works wherever the key does: as
 `/mcp/<canvasId>?agent=<code>` for MCP, as `Authorization: Bearer <code>` or
 `?agent=<code>` for REST, and on the WebSocket.
 
 ### MCP
+
+With the CLI (no secret in the config):
+
+```bash
+claude mcp add artifacts -- npx -y artifacts mcp --canvas c_…
+```
+
+Or directly, with a canvas key or connect code (HTTP transport):
 
 ```bash
 claude mcp add --transport http canvas "https://YOUR_HOST/mcp/c_…?agent=cp.…"
@@ -102,7 +155,7 @@ claude mcp add --transport http canvas "https://YOUR_HOST/mcp/c_…?agent=cp.…
 Or in a JSON config (Claude Desktop, Cursor, …):
 
 ```json
-{ "mcpServers": { "canvas": { "type": "http", "url": "https://YOUR_HOST/mcp/c_…?agent=cp.…" } } }
+{ "mcpServers": { "artifacts": { "command": "npx", "args": ["-y", "artifacts", "mcp", "--canvas", "c_…"] } } }
 ```
 
 Tools on a canvas-scoped server:
@@ -143,13 +196,18 @@ one, or trade a connect code for the canvas-scoped URL.
 
 ### REST
 
-Authenticate with `?key=k_…` / `?agent=cp.…`, `?share=s1.…`,
-`authorization: Bearer …`, or `x-canvas-key: …`. A connect code works like the key
-for everything its scope allows.
+Authenticate with `?key=k_…` / `?agent=cp.…`, `?share=s1.…`, `?user=at1.…`,
+`authorization: Bearer …`, or `x-canvas-key: …`. A connect code works like the
+key for everything its scope allows; a user access token works like the key on
+every canvas of the deployment.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `POST` | `/api/canvases` | Create. Rate limited per IP (`LIMITS.createsPerHour`). |
+| `POST` | `/api/auth/connect` | `{ email }` — email a six-digit code. Rate limited per IP. |
+| `POST` | `/api/auth/verify` | `{ email, code }` — register and return the refresh `key`. |
+| `POST` | `/api/auth/token` | `Authorization: Bearer <key>` — return `{ token, expiresAt }`. |
+| `GET` | `/api/auth/me` | Who the access token belongs to. |
+| `POST` | `/api/canvases` | Create. Rate limited per IP (`LIMITS.createsPerHour`); a user token skips the limit. |
 | `GET` | `/api/canvases/:id` | `{ doc, role, canUndo }`; `role` is `edit` or `view`. |
 | `PUT` | `/api/canvases/:id` | `{ title?, blocks? }` — write the whole page. |
 | `DELETE` | `/api/canvases/:id` | Delete the canvas. Needs the key. |
@@ -209,10 +267,18 @@ replayed on reload from the inbox (`fp` on each event).
 
 ## Design notes
 
-- **No accounts.** A canvas is a capability URL. The key is shown once at
-  creation; the room stores only its SHA-256. Share tokens are
+- **No accounts, except the owner.** A canvas is a capability URL. The key is
+  shown once at creation; the room stores only its SHA-256. Share tokens are
   `s1.<canvasId>.<nonce>.<hmac>` — signed, not stored, so revoking is a single
-  flag flip (`share = null`).
+  flag flip (`share = null`). The one account is the deployment owner: the
+  first email that verifies becomes it, addressed by `u_<sha256(email)>` so no
+  lookup table is needed. Its refresh key is stored as a hash in `AccountRoom`;
+  its access tokens are `at1.<userId>.<expiresAt>.<hmac>`, signed with
+  `SIGNING_SECRET` and good for an hour, never stored.
+- **The key stays in the home dir.** `~/.artifacts/credentials.json` (mode 600)
+  holds the refresh key and the last access token. `artifacts mcp` refreshes the
+  token when it is near expiry or the server answers 401, and writes it back, so
+  an agent's MCP config only ever holds `artifacts mcp --canvas <id>`.
 - **One writer.** Each canvas is one Durable Object. Ops arrive in order, get
   validated, applied, bumped in version, and broadcast. Every batch that changes
   the document snapshots the previous state first (the undo stack keeps the last
@@ -232,15 +298,22 @@ replayed on reload from the inbox (`fp` on each event).
 
 ## Known gaps
 
+- One owner per deployment: a second email is refused at connect. There is no
+  way to invite another person or to hand over ownership from the UI yet.
 - Revoking a share link does not close share WebSockets that are already open,
-  and revoking a connect code does not interrupt a request already in flight.
+  and revoking a connect code does not interrupt a request already in flight. A
+  re-connect invalidates the old refresh key at once, but an access token issued
+  from it lives until its hour is up.
+- Connect codes still work through the API, but the connect panel no longer
+  mints them — there is no UI for expiry, scope or revoke.
 - There is no server-side test suite for the worker (the API, WebSocket, MCP,
-  connect-code, undo and lint paths were exercised by hand); `pnpm test` covers
-  the shared reducer, tokens, lint rules, docs, graph layout and a render pass
-  over every block type. The UI was driven once end to end in headless Chromium
-  (connect code → live draw → undo → share → answer → revoke, zero console
-  errors), but that script is not in the repo yet.
+  connect-code, undo and lint paths were exercised by hand, and the email
+  connect → key → access token → `artifacts mcp` path was smoke-tested against
+  the local dev server); `pnpm test` covers the shared reducer, tokens, accounts,
+  lint rules, docs, graph layout and a render pass over every block type.
 - `graph` layout is a simple layered layout, not a full engine — dense graphs
   with many crossing edges will look busy.
 - The client bundle is ~640 kB (210 kB gzip), mostly React Flow and the
   markdown/sanitiser stack; it is not code-split.
+- `artifacts` is not published to npm yet: `pnpm link --global` (or
+  `node cli/artifacts.mjs …`) runs the CLI from the repo.

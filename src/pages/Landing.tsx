@@ -93,7 +93,8 @@ export function Landing() {
 
           {failure ? <p className="mt-4 text-sm text-rose-300">{failure}</p> : null}
           <p className="mt-4 text-xs text-zinc-500">
-            No account. The link you get holds the key to the canvas — keep it private.
+            No sign-up. Connect once with your email — the key stays in <code className="font-mono">~/.artifacts</code> on
+            your machine.
           </p>
         </section>
 
@@ -112,18 +113,20 @@ export function Landing() {
         <section id="how" className="scroll-mt-10 pb-24">
           <h2 className="text-2xl font-semibold tracking-tight">How it connects</h2>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-400">
-            Create a canvas and it gives you an MCP URL that is already scoped to it. Paste that into your agent, and the
-            canvas becomes a tool it can use: <code className="font-mono text-zinc-300">canvas_show</code>,{" "}
+            Connect once with your email, then give an agent this canvas. The canvas becomes a tool it can use:{" "}
+            <code className="font-mono text-zinc-300">canvas_show</code>,{" "}
             <code className="font-mono text-zinc-300">canvas_ask</code>,{" "}
             <code className="font-mono text-zinc-300">canvas_wait</code>.
           </p>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            <CodeRow label="1 · connect once (emails you a code)" value={`npx -y artifacts connect --host https://canvas.example.com`} />
+            <CodeRow label="2 · add the agent" value={`claude mcp add artifacts -- \\\n  npx -y artifacts mcp --canvas c_…`} />
             <CodeRow
-              label="1 · add the MCP server"
-              value={`claude mcp add --transport http canvas \\\n  "https://canvas.example.com/mcp/c_…?key=k_…"`}
+              className="sm:col-span-2"
+              label="3 · ask for a page"
+              value={`> draw me how our auth flow works\n\n⏺ canvas_show(...)  →  6 blocks live on your canvas`}
             />
-            <CodeRow label="2 · ask for a page" value={`> draw me how our auth flow works\n\n⏺ canvas_show(...)  →  6 blocks live on your canvas`} />
           </div>
 
           <div className="mt-8 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-5">

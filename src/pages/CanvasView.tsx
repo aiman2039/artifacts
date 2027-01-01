@@ -40,9 +40,9 @@ export function CanvasView({ canvasId, canvasKey, shareToken, mode }: CanvasView
   const [undoing, setUndoing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const title = doc?.title ?? "Canvas";
+  const title = doc?.title ?? "";
   useEffect(() => {
-    document.title = `${title} · Canvas`;
+    document.title = title ? `${title} · Artifacts` : "Artifacts";
   }, [title]);
 
   const canEdit = mode === "own" && role === "edit";
@@ -131,8 +131,8 @@ export function CanvasView({ canvasId, canvasKey, shareToken, mode }: CanvasView
       </footer>
 
       {canEdit && canvasKey ? (
-        <Overlay open={showAgent} onClose={() => setShowAgent(false)} title="Connect an agent" subtitle="MCP and REST, ready to paste">
-          <AgentSetup canvasId={canvasId} canvasKey={canvasKey} origin={window.location.origin} />
+        <Overlay open={showAgent} onClose={() => setShowAgent(false)} title="Connect an agent" subtitle="One-time connect, then paste into your agent">
+          <AgentSetup canvasId={canvasId} origin={window.location.origin} />
         </Overlay>
       ) : null}
 
@@ -215,7 +215,7 @@ function Body({
         </div>
         {canEdit && canvasKey ? (
           <div className="mt-7 border-t border-white/[0.07] pt-6 text-left">
-            <AgentSetup canvasId={canvasId} canvasKey={canvasKey} origin={window.location.origin} />
+            <AgentSetup canvasId={canvasId} origin={window.location.origin} />
           </div>
         ) : null}
       </div>

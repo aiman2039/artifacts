@@ -64,6 +64,11 @@ function shareMessage(canvasId: string, nonce: string): string {
   return `canvas-share:${canvasId}:${nonce}`;
 }
 
+/** HMAC-SHA256, truncated to 16 bytes, base64url. Shared by share and access tokens. */
+export async function signHmac(secret: string, message: string): Promise<string> {
+  return base64url(await hmac(secret, message));
+}
+
 /** `s1.<canvasId>.<nonce>.<signature>` — read + interact only, revocable. */
 export async function signShareToken(secret: string, canvasId: string, nonce: string): Promise<string> {
   const sig = base64url(await hmac(secret, shareMessage(canvasId, nonce)));

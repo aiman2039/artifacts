@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { verifyAccessToken } from "../shared/accounts";
 import { LIMITS } from "../shared/api";
 import type { CanvasEvent, Role, UndoResponse, WsClientMessage, WsServerMessage } from "../shared/api";
 import { blockIdSchema } from "../shared/blocks";
@@ -9,6 +10,7 @@ import { DocTooLargeError, assertDocSize, opsSchema } from "../shared/ops";
 import { hashConnectCode, hashKey, newConnectCode, newNonce, parseConnectCode, randomToken, timingSafeEqual, verifyShareToken } from "../shared/tokens";
 import type { Env, AgentRecord, RoomData, UndoEntry } from "./env";
 import { json } from "./http";
+import type { Credentials } from "./rooms";
 
 const ROOM_KEY = "room";
 
@@ -51,8 +53,6 @@ const emitMessageSchema = z.object({
 });
 
 type Waiter = { after: number; resolve: () => void };
-
-type Credentials = { key?: string | null; share?: string | null; secret?: string | null; agent?: string | null };
 
 /**
  * One Durable Object per canvas. It is the single writer: the agent's ops, the
@@ -107,6 +107,10 @@ export class CanvasRoom implements DurableObject {
   private async resolveRole(cred: Credentials): Promise<Role | null> {
     const room = this.room;
     if (!room) return null;
+    if (cred.user && cred.secret) {
+      const verified = await verifyAccessToken(cred.secret, cred.user);
+      if (verified) return "edit";
+    }
     if (cred.key) {
       const matches = timingSafeEqual(await hashKey(cred.key), room.keyHash);
       if (matches) return "edit";
@@ -137,10 +141,12 @@ export class CanvasRoom implements DurableObject {
     return { record };
   }
 
-  /** Only the holder of the canvas key may mint, list or revoke connect codes. */
+  /** Only the holder of the canvas key (or the registered user) may mint, list or revoke connect codes. */
   private async isOwner(cred: Credentials): Promise<boolean> {
     const room = this.room;
-    if (!room?.keyHash || !cred.key) return false;
+    if (!room?.keyHash) return false;
+    if (cred.user && cred.secret && (await verifyAccessToken(cred.secret, cred.user))) return true;
+    if (!cred.key) return false;
     return timingSafeEqual(await hashKey(cred.key), room.keyHash);
   }
 
@@ -153,7 +159,7 @@ export class CanvasRoom implements DurableObject {
     if (!this.room) return json({ error: "not_found", message: ROOM_MESSAGES.notFound }, 404);
     const role = await this.resolveRole(cred);
     if (!role) {
-      return cred.key || cred.share || cred.agent
+      return cred.key || cred.share || cred.agent || cred.user
         ? json({ error: "forbidden", message: ROOM_MESSAGES.forbidden }, 403)
         : json({ error: "private", message: ROOM_MESSAGES.private }, 401);
     }
@@ -182,6 +188,7 @@ export class CanvasRoom implements DurableObject {
       share?: string | null;
       secret?: string | null;
       agent?: string | null;
+      user?: string | null;
       [k: string]: unknown;
     } | null;
     if (!body || typeof body.action !== "string") return json({ error: "bad_request", message: "Send { action: string, ... }." }, 400);
@@ -192,6 +199,7 @@ export class CanvasRoom implements DurableObject {
       share: body.share ?? null,
       secret: body.secret ?? null,
       agent: body.agent ?? null,
+      user: body.user ?? null,
     };
 
     try {
@@ -497,11 +505,12 @@ export class CanvasRoom implements DurableObject {
       share: url.searchParams.get("share"),
       secret: url.searchParams.get("secret"),
       agent: url.searchParams.get("agent"),
+      user: url.searchParams.get("user"),
     };
     if (!this.room) return json({ error: "not_found", message: ROOM_MESSAGES.notFound }, 404);
     const role = await this.resolveRole(cred);
     if (!role) {
-      return cred.key || cred.share || cred.agent
+      return cred.key || cred.share || cred.agent || cred.user
         ? json({ error: "forbidden", message: ROOM_MESSAGES.forbidden }, 403)
         : json({ error: "private", message: ROOM_MESSAGES.private }, 401);
     }

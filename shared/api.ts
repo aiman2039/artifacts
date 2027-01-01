@@ -72,6 +72,8 @@ export const LIMITS = {
   maxBodyBytes: 2_000_000,
   /** Canvases one IP can create per hour. */
   createsPerHour: 20,
+  /** Connect emails one IP can ask for per hour. */
+  connectEmailsPerHour: 10,
   /** How many past states one canvas keeps for undo. */
   maxUndo: 20,
   /** Total bytes the undo stack may hold before the oldest entries are dropped. */
@@ -103,3 +105,14 @@ export type AgentInfo = { id: string; scope: Role; label?: string; createdAt: nu
 export type ListAgentsResponse = { agents: AgentInfo[] };
 
 export type WaitRequest = { after?: number; timeoutMs?: number };
+
+// --- one-time email connect ---
+
+/** POST /api/auth/connect — on localhost the code comes back as `devCode`. */
+export type AuthConnectResponse = { ok: true; email: string; expiresAt: number; sent: boolean; devCode?: string };
+/** POST /api/auth/verify — `key` is saved in ~/.artifacts/credentials.json and used as the refresh token. */
+export type AuthVerifyResponse = { ok: true; email: string; userId: string; key: string };
+/** POST /api/auth/token — a short-lived access token for the API and MCP. */
+export type AuthTokenResponse = { ok: true; token: string; expiresAt: number; userId: string; email: string };
+/** GET /api/auth/me */
+export type AuthMeResponse = { ok: true; userId: string; email: string; createdAt: number };
